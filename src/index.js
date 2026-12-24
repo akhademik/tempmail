@@ -136,7 +136,7 @@ export default {
       return json({ email, token: await sign(email, env.SECRET) });
     }
 
-    if (url.pathname === "/api/inbox" && req.method === "GET") {
+    if (url.pathname === "/api/inbox" && (req.method === "GET" || req.method === "DELETE")) {
       if (!(await checkLimit(env.INBOX_LIMITER, `inbox:${ip}`))) {
         return json(
           { error: "Tần suất kiểm tra quá nhanh, tạm chờ ít giây." },
@@ -148,6 +148,31 @@ export default {
       const email = (url.searchParams.get("email") || "").toLowerCase();
       if (req.headers.get("x-token") !== (await sign(email, env.SECRET))) {
         return textResp("Forbidden", 403);
+      }
+
+      if (req.method === "DELETE") {
+        let body = {};
+        try {
+          body = await req.json();
+        } catch {}
+        const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+        const ids = [
+          ...new Set(
+            rawIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+          ),
+        ].slice(0, 50);
+
+        if (!ids.length) {
+          return json({ error: "Chưa chọn thư cần xoá." }, 400);
+        }
+
+        const placeholders = ids.map(() => "?").join(",");
+        const { meta } = await env.DB.prepare(
+          `DELETE FROM mails WHERE rcpt=? AND id IN (${placeholders})`
+        )
+          .bind(email, ...ids)
+          .run();
+        return json({ deleted: meta?.changes ?? 0 });
       }
 
       const { results } = await env.DB.prepare(

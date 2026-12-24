@@ -339,6 +339,24 @@
     border-radius: 9px;
   }
 
+  .btn-danger {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.38);
+    color: #fda4af;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: var(--accent-rose);
+    border-color: var(--accent-rose);
+    color: #ffffff;
+  }
+  :root[data-theme="light"] .btn-danger {
+    color: var(--accent-rose);
+    background: rgba(220, 38, 38, 0.08);
+  }
+  :root[data-theme="light"] .btn-danger:hover:not(:disabled) {
+    color: #ffffff;
+  }
+
   .status-row {
     margin-top: 14px;
     padding-top: 12px;
@@ -404,6 +422,44 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .inbox-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .select-all-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .mail-check {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--accent-cyan);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .mail-card.checked {
+    border-color: rgba(244, 63, 94, 0.48);
+    background: rgba(244, 63, 94, 0.06);
+  }
+
+  .mail-card-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
   }
 
   .mail-card {
@@ -767,7 +823,14 @@
         Hộp thư đến
         <span class="count-badge" id="mail-count">0</span>
       </div>
-      <span class="composer-hint" id="sync-time">Tự kiểm tra mỗi 5 giây</span>
+      <div class="inbox-tools">
+        <label class="select-all-label" id="select-all-wrap" hidden>
+          <input type="checkbox" class="mail-check" id="select-all">
+          Chọn tất cả
+        </label>
+        <button type="button" class="btn-danger btn-sm" id="delete-btn" hidden disabled>Xoá đã chọn</button>
+        <span class="composer-hint" id="sync-time">Tự kiểm tra mỗi 5 giây</span>
+      </div>
     </div>
     <div class="mail-list" id="list"></div>
   </section>
@@ -792,6 +855,7 @@ const $ = (id) => document.getElementById(id);
 let domain = "";
 let box = null;
 let mails = [];
+let selectedIds = new Set();
 let lastKey = null;
 let debounceTimer = null;
 let activeController = null;
@@ -912,8 +976,9 @@ function openModal(m) {
   }
 
   const textPre = el("pre", m.body || "(thư không có nội dung văn bản)");
+  const tools = el("div", "", "modal-tools");
+
   if (m.html) {
-    const tools = el("div", "", "modal-tools");
     const iframe = el("iframe");
     iframe.sandbox = ""; // bắt buộc chặn script trong email
     iframe.srcdoc = m.html;
@@ -928,7 +993,18 @@ function openModal(m) {
     };
     tools.append(toggleBtn);
     nodes.push(tools, iframe);
+  } else {
+    nodes.push(tools);
   }
+
+  const delOneBtn = el("button", "Xoá thư này", "btn-danger btn-sm");
+  delOneBtn.type = "button";
+  delOneBtn.onclick = async () => {
+    delOneBtn.disabled = true;
+    await deleteMails([m.id]);
+    closeModal();
+  };
+  tools.append(delOneBtn);
   nodes.push(textPre);
 
   body.replaceChildren(...nodes);
@@ -939,8 +1015,65 @@ function closeModal() {
   $("modal-overlay").classList.remove("open");
 }
 
+function updateSelectionUI() {
+  const hasMails = mails.length > 0;
+  $("select-all-wrap").hidden = !hasMails;
+  $("delete-btn").hidden = !hasMails;
+
+  const validSelected = mails.filter((m) => selectedIds.has(m.id)).length;
+  $("select-all").checked = hasMails && validSelected === mails.length;
+  $("select-all").indeterminate = validSelected > 0 && validSelected < mails.length;
+
+  const delBtn = $("delete-btn");
+  delBtn.disabled = validSelected === 0;
+  delBtn.textContent = validSelected ? `Xoá đã chọn (${validSelected})` : "Xoá đã chọn";
+}
+
+async function deleteMails(ids) {
+  if (!box || !ids.length) return;
+  const current = box;
+  const delBtn = $("delete-btn");
+  delBtn.disabled = true;
+  setStatus(`Đang xoá ${ids.length} thư...`);
+
+  try {
+    const r = await fetch("/api/inbox?email=" + encodeURIComponent(current.email), {
+      method: "DELETE",
+      headers: {
+        "content-type": "application/json",
+        "x-token": current.token,
+      },
+      body: JSON.stringify({ ids }),
+    });
+    if (current !== box) return;
+    if (r.status === 403) return activateBox((current.email || "").split("@")[0]);
+    if (r.status === 429) {
+      setStatus("Tạm giới hạn tần suất, thử xoá lại sau ít giây.", true);
+      updateSelectionUI();
+      return;
+    }
+    if (!r.ok) {
+      setStatus("Không xoá được thư, vui lòng thử lại.", true);
+      updateSelectionUI();
+      return;
+    }
+
+    const removed = new Set(ids);
+    mails = mails.filter((m) => !removed.has(m.id));
+    ids.forEach((id) => selectedIds.delete(id));
+    lastKey = mails.map((m) => `${m.id}:${m.created}`).join(",");
+    renderList();
+    setStatus(mails.length ? `Đã xoá ${ids.length} thư.` : "Đã xoá sạch hộp thư.");
+  } catch {
+    setStatus("Lỗi mạng khi xoá thư.", true);
+    updateSelectionUI();
+  }
+}
+
 function renderList() {
   $("mail-count").textContent = String(mails.length);
+  updateSelectionUI();
+
   if (!box) {
     renderEmpty("Chưa có địa chỉ đang nghe", "Gõ tên email ở trên (ví dụ: abc) để bắt đầu nhận thư.");
     return;
@@ -951,14 +1084,27 @@ function renderList() {
   }
 
   const cards = mails.map((m) => {
-    const card = el("article", "", "mail-card");
+    const checked = selectedIds.has(m.id);
+    const card = el("article", "", checked ? "mail-card checked" : "mail-card");
     card.onclick = () => openModal(m);
 
     const top = el("div", "", "mail-card-top");
-    top.append(
-      el("span", m.sender || "(không rõ người gửi)", "mail-sender"),
-      el("span", formatTime(m.created), "mail-time")
-    );
+    const left = el("div", "", "mail-card-left");
+
+    const cb = el("input", "", "mail-check");
+    cb.type = "checkbox";
+    cb.checked = checked;
+    cb.setAttribute("aria-label", `Chọn thư ${m.subject || m.id}`);
+    cb.onclick = (e) => e.stopPropagation();
+    cb.onchange = () => {
+      if (cb.checked) selectedIds.add(m.id);
+      else selectedIds.delete(m.id);
+      card.classList.toggle("checked", cb.checked);
+      updateSelectionUI();
+    };
+
+    left.append(cb, el("span", m.sender || "(không rõ người gửi)", "mail-sender"));
+    top.append(left, el("span", formatTime(m.created), "mail-time"));
 
     card.append(
       top,
@@ -1017,6 +1163,7 @@ async function activateBox(localValue) {
   }
 
   mails = [];
+  selectedIds.clear();
   lastKey = null;
   closeModal();
   updateHeaderUI();
@@ -1061,6 +1208,8 @@ async function load() {
   if (key === lastKey) return;
   lastKey = key;
   mails = nextMails;
+  const liveIds = new Set(mails.map((m) => m.id));
+  selectedIds.forEach((id) => { if (!liveIds.has(id)) selectedIds.delete(id); });
   renderList();
 }
 
@@ -1114,6 +1263,18 @@ $("copy-btn").onclick = () => {
 };
 
 $("refresh-btn").onclick = () => load();
+$("select-all").onchange = () => {
+  if ($("select-all").checked) {
+    mails.forEach((m) => selectedIds.add(m.id));
+  } else {
+    selectedIds.clear();
+  }
+  renderList();
+};
+$("delete-btn").onclick = () => {
+  const ids = mails.filter((m) => selectedIds.has(m.id)).map((m) => m.id);
+  if (ids.length) deleteMails(ids);
+};
 $("modal-close").onclick = closeModal;
 $("modal-overlay").onclick = (e) => {
   if (e.target === $("modal-overlay")) closeModal();
