@@ -4,13 +4,29 @@ compatibility_date = "2026-09-01"
 assets = { directory = "./public" }
 
 [vars]
-DOMAIN = "tenmien.com"     # đổi thành tên miền của bạn
+DOMAIN = "864864.xyz"
 TTL_MINUTES = "60"         # thời gian giữ thư (phút)
 
 [[d1_databases]]
 binding = "DB"
 database_name = "tempmail"
-database_id = "00000000-0000-0000-0000-000000000000"  # thay bằng ID thật
+database_id = "0183544e-3c68-4d0e-9ae3-fba3e5838654"
+
+[[ratelimits]]
+name = "NEW_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 15
+period = 60
+
+[[ratelimits]]
+name = "INBOX_LIMITER"
+namespace_id = "1002"
+
+[ratelimits.simple]
+limit = 30
+period = 60
 
 [triggers]
 crons = ["*/10 * * * *"]
