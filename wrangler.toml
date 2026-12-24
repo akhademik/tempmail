@@ -1,0 +1,16 @@
+name = "tempmail"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+assets = { directory = "./public" }
+
+[vars]
+DOMAIN = "tenmien.com"     # đổi thành tên miền của bạn
+TTL_MINUTES = "60"         # thời gian giữ thư (phút)
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tempmail"
+database_id = "00000000-0000-0000-0000-000000000000"  # thay bằng ID thật
+
+[triggers]
+crons = ["*/10 * * * *"]
